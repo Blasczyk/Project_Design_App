@@ -24,16 +24,52 @@ Execution - {{ project["title"] }}
         </a>
     </div>
 
+    
     <!-- Task Summary -->
     <div class="card mb-4">
         <div class="card-body">
+
             <h5 class="card-title">Task Summary</h5>
 
             <p class="mb-0">
-                Total Tasks: {{ tasks|length }}
+                Total Tasks: {{ task_progress["total_tasks"] }}
             </p>
+
+            <!-- Task Completion Progress -->
+            <div class="mt-3">
+
+                <div class="d-flex justify-content-between mb-2">
+                    <span>Task Completion</span>
+                    <strong>
+                        {{ task_progress["progress"] }}%
+                    </strong>
+                </div>
+
+                <div class="progress"
+                    role="progressbar"
+                    aria-label="Task completion"
+                    aria-valuenow="{{ task_progress['progress'] }}"
+                    aria-valuemin="0"
+                    aria-valuemax="100">
+
+                    <div class="progress-bar"
+                        style="width: {{ task_progress['progress'] }}%;">
+                    </div>
+
+                </div>
+
+                <p class="text-muted small mt-2 mb-0">
+                    {{ task_progress["completed_tasks"] }}
+                    of
+                    {{ task_progress["total_tasks"] }}
+                    tasks completed
+                </p>
+
+            </div>
+
         </div>
     </div>
+
 
 
     <!-- Create Task -->

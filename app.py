@@ -4,7 +4,8 @@ from database import get_project , get_all_projects , design_project , get_proje
 from database import delete_project, update_project, get_technologies , validate_design
 from database import delete_architecture_diagram, get_architecture_diagrams, add_architecture_diagram
 from database import update_requirement_completion, get_tasks, create_task, get_task, update_task, delete_task
-from database import link_task_requirement, unlink_task_requirement, get_task_requirements
+from database import link_task_requirement, unlink_task_requirement, get_task_requirements, get_project_task_progress
+
 from pathlib import Path
 from uuid import uuid4
 from PIL import Image, UnidentifiedImageError 
@@ -74,13 +75,15 @@ def project_dashboard(project_id):
     design_data = get_project_design(project_id)
     technologies = get_technologies(project_id)
     diagrams = get_architecture_diagrams(project_id)
+    task_progress = get_project_task_progress(project_id)
 
     return render_template(
         "project_dashboard.html",
         project=project,
         design_data=design_data,
         technologies=technologies,
-        diagrams=diagrams
+        diagrams=diagrams,
+        task_progress = task_progress
     )
 
 
@@ -725,8 +728,44 @@ def execution(project_id):
     finally:
         connection.close()
 
-    # Retrieve tasks using the existing database function.
-    tasks = get_tasks(project_id)
+    
+
+    # Read optional task filters from the URL.
+    status_filter = request.args.get("status") or None
+    priority_filter = request.args.get("priority") or None
+    stage_filter = request.args.get("stage") or None
+
+    # Validate filters before querying the database.
+    valid_statuses = {
+        "todo", "in_progress", "blocked", "done"
+    }
+
+    valid_priorities = {
+        "low", "medium", "high"
+    }
+
+    if status_filter is not None:
+        if status_filter not in valid_statuses:
+            abort(400, description="Invalid status filter")
+
+    if priority_filter is not None:
+        if priority_filter not in valid_priorities:
+            abort(400, description="Invalid priority filter")
+
+    if stage_filter is not None:
+        stage_filter = stage_filter.strip()
+
+        if not stage_filter:
+            stage_filter = None
+
+    # Retrieve only matching tasks.
+    tasks = get_tasks(
+        project_id,
+        status=status_filter,
+        priority=priority_filter,
+        stage=stage_filter
+    )
+
 
 
     linked_requirements = {}
@@ -737,13 +776,16 @@ def execution(project_id):
             task["id"]
         )
 
+    task_progress = get_project_task_progress(project_id)
+    
 
     return render_template(
         "execution.html",
         project=project,
         tasks=tasks,
         requirements=requirements,
-        linked_requirements=linked_requirements
+        linked_requirements=linked_requirements,
+        task_progress = task_progress
     )
 
 

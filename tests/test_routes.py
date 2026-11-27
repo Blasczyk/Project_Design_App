@@ -1642,6 +1642,330 @@ class TestRoutes(unittest.TestCase):
 
 
 
+    def test_execution_displays_task_progress(self):
+        project_id = self.create_test_project()
+
+        # Create four tasks: two completed.
+        database.create_task(
+            project_id,
+            "Task 1",
+            status="done"
+        )
+
+        database.create_task(
+            project_id,
+            "Task 2",
+            status="done"
+        )
+
+        database.create_task(
+            project_id,
+            "Task 3",
+            status="todo"
+        )
+
+        database.create_task(
+            project_id,
+            "Task 4",
+            status="in_progress"
+        )
+
+        # Request the Execution page.
+        response = self.client.get(
+            f"/projects/{project_id}/execution"
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+
+        # Verify calculated progress is rendered.
+        self.assertIn("Task Completion", html)
+        self.assertIn("50%", html)
+        self.assertIn("2 of", " ".join(html.split()))
+        self.assertIn("4 tasks completed", " ".join(html.split()))
+
+        # Verify the Bootstrap progress bar.
+        self.assertIn('aria-valuenow="50"', html)
+        self.assertIn("width: 50%;", html)
+
+
+
+    def test_execution_progress_updates_after_status_change(self):
+        project_id = self.create_test_project()
+
+        # Create two incomplete tasks.
+        task_id = database.create_task(
+            project_id,
+            "Implement authentication",
+            status="todo"
+        )
+
+        database.create_task(
+            project_id,
+            "Write documentation",
+            status="todo"
+        )
+
+        url = f"/projects/{project_id}/execution"
+
+        # 1. Initially: 0 of 2 tasks completed.
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+
+        self.assertIn('aria-valuenow="0"', html)
+        self.assertIn("0 of 2 tasks completed", " ".join(html.split()))
+
+        # 2. Update one task through the Flask endpoint.
+        response = self.client.post(
+            f"/projects/{project_id}/tasks/{task_id}/status",
+            data={"status": "done"},
+            follow_redirects=True
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+
+        # 3. Progress should now be 50%.
+        self.assertIn('aria-valuenow="50"', html)
+        self.assertIn("1 of 2 tasks completed", " ".join(html.split()))
+
+        # 4. Change the task back to todo.
+        response = self.client.post(
+            f"/projects/{project_id}/tasks/{task_id}/status",
+            data={"status": "todo"},
+            follow_redirects=True
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+
+        # 5. Progress should return to 0%.
+        self.assertIn('aria-valuenow="0"', html)
+        self.assertIn("0 of 2 tasks completed", " ".join(html.split()))
+
+
+        
+    def test_dashboard_displays_task_progress(self):
+        project_id = self.create_test_project()
+
+        # Create four tasks with different statuses.
+        database.create_task(
+            project_id,
+            "Implement authentication",
+            status="done"
+        )
+
+        database.create_task(
+            project_id,
+            "Build dashboard",
+            status="done"
+        )
+
+        database.create_task(
+            project_id,
+            "Write documentation",
+            status="todo"
+        )
+
+        database.create_task(
+            project_id,
+            "Test application",
+            status="in_progress"
+        )
+
+        # Request the project dashboard.
+        response = self.client.get(
+            f"/projects/{project_id}"
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+        normalized_html = " ".join(html.split())
+
+        # Verify task completion data.
+        self.assertIn("Task Completion", html)
+        self.assertIn("2 of 4 tasks completed", normalized_html)
+
+        # Verify the calculated percentage.
+        self.assertIn('aria-valuenow="50"', html)
+        self.assertIn("width: 50%;", html)
+
+        # Verify the Manage Tasks link.
+        self.assertIn(
+            f'/projects/{project_id}/execution',
+            html
+        )
+
+
+        
+    def test_dashboard_task_progress_project_isolation(self):
+        # Create two independent projects.
+        project_a = self.create_test_project()
+        project_b = self.create_test_project()
+
+        # Project A: 1 of 2 tasks completed (50%).
+        database.create_task(
+            project_a,
+            "Implement authentication",
+            status="done"
+        )
+
+        database.create_task(
+            project_a,
+            "Write tests",
+            status="todo"
+        )
+
+        # Project B: 2 of 2 tasks completed (100%).
+        database.create_task(
+            project_b,
+            "Build API",
+            status="done"
+        )
+
+        database.create_task(
+            project_b,
+            "Write documentation",
+            status="done"
+        )
+
+        # Request both dashboards.
+        response_a = self.client.get(
+            f"/projects/{project_a}"
+        )
+
+        response_b = self.client.get(
+            f"/projects/{project_b}"
+        )
+
+        self.assertEqual(response_a.status_code, 200)
+        self.assertEqual(response_b.status_code, 200)
+
+        html_a = " ".join(
+            response_a.get_data(as_text=True).split()
+        )
+
+        html_b = " ".join(
+            response_b.get_data(as_text=True).split()
+        )
+
+        # Project A must display 50%.
+        self.assertIn("1 of 2 tasks completed", html_a)
+        self.assertIn('aria-valuenow="50"', html_a)
+
+        # Project B must display 100%.
+        self.assertIn("2 of 2 tasks completed", html_b)
+        self.assertIn('aria-valuenow="100"', html_b)
+
+        # Verify that Project A does not display B's progress.
+        self.assertNotIn('aria-valuenow="100"', html_a)
+
+        # Verify that Project B does not display A's progress.
+        self.assertNotIn('aria-valuenow="50"', html_b)
+
+
+
+    def test_dashboard_task_progress_no_tasks(self):
+        # Create a project without any tasks.
+        project_id = self.create_test_project()
+
+        # Request the project dashboard.
+        response = self.client.get(
+            f"/projects/{project_id}"
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+        normalized_html = " ".join(html.split())
+
+        # Verify zero-task progress.
+        self.assertIn("Task Completion", html)
+        self.assertIn(
+            "0 of 0 tasks completed",
+            normalized_html
+        )
+
+        # Verify the progress bar is empty.
+        self.assertIn(
+            'aria-valuenow="0"',
+            html
+        )
+
+        self.assertIn(
+            "width: 0%;",
+            html
+        )
+
+        # Verify task management remains accessible.
+        self.assertIn(
+            f"/projects/{project_id}/execution",
+            html
+        )
+
+
+    def test_execution_filters_tasks_by_priority(self):
+        project_id = self.create_test_project()
+
+        # Create tasks with different priorities.
+        database.create_task(
+            project_id,
+            "Fix security vulnerability",
+            priority="high"
+        )
+
+        database.create_task(
+            project_id,
+            "Update documentation",
+            priority="low"
+        )
+
+        database.create_task(
+            project_id,
+            "Build dashboard",
+            priority="medium"
+        )
+
+        # Request the Execution page with a priority filter.
+        response = self.client.get(
+            f"/projects/{project_id}/execution?priority=high"
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+
+        # The matching task must appear.
+        self.assertIn(
+            "Fix security vulnerability",
+            html
+        )
+
+        # Nonmatching tasks must be excluded.
+        self.assertNotIn(
+            "Update documentation",
+            html
+        )
+
+        self.assertNotIn(
+            "Build dashboard",
+            html
+        )
+
+        # Overall task progress should remain visible.
+        self.assertIn(
+            "0 of 3 tasks completed",
+            " ".join(html.split())
+        )
+
+
 
 if __name__ == "__main__":
     unittest.main()

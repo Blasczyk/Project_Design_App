@@ -1277,5 +1277,349 @@ class TestDatabase(unittest.TestCase):
         self.assertEqual(progress_b["progress"], 100)
 
 
+
+    def test_get_tasks_filter_by_status(self):
+        project_id = self.create_test_project()
+
+        # Create tasks with different statuses.
+        database.create_task(
+            project_id,
+            "Design database",
+            status="done"
+        )
+
+        database.create_task(
+            project_id,
+            "Build API",
+            status="in_progress"
+        )
+
+        database.create_task(
+            project_id,
+            "Fix authentication",
+            status="blocked"
+        )
+
+        database.create_task(
+            project_id,
+            "Write documentation",
+            status="todo"
+        )
+
+        # Retrieve only blocked tasks.
+        tasks = database.get_tasks(
+            project_id,
+            status="blocked"
+        )
+
+        # Verify exactly one task was returned.
+        self.assertEqual(len(tasks), 1)
+
+        self.assertEqual(
+            tasks[0]["title"],
+            "Fix authentication"
+        )
+
+        self.assertEqual(
+            tasks[0]["status"],
+            "blocked"
+        )
+
+    
+    def test_get_tasks_filter_by_priority(self):
+        project_id = self.create_test_project()
+
+        # Create tasks with different priorities.
+        database.create_task(
+            project_id,
+            "Update documentation",
+            priority="low"
+        )
+
+        database.create_task(
+            project_id,
+            "Build dashboard",
+            priority="medium"
+        )
+
+        database.create_task(
+            project_id,
+            "Fix security vulnerability",
+            priority="high"
+        )
+
+        database.create_task(
+            project_id,
+            "Resolve database failure",
+            priority="high"
+        )
+
+        # Retrieve only high-priority tasks.
+        tasks = database.get_tasks(
+            project_id,
+            priority="high"
+        )
+
+        # Verify exactly two tasks were returned.
+        self.assertEqual(len(tasks), 2)
+
+        # Verify every returned task has high priority.
+        self.assertTrue(
+            all(task["priority"] == "high" for task in tasks)
+        )
+
+        # Verify the correct tasks were returned.
+        titles = {task["title"] for task in tasks}
+
+        self.assertEqual(
+            titles,
+            {
+                "Fix security vulnerability",
+                "Resolve database failure"
+            }
+        )
+
+
+    def test_get_tasks_filter_by_stage(self):
+        project_id = self.create_test_project()
+
+        # Create tasks across different stages.
+        database.create_task(
+            project_id,
+            "Define requirements",
+            stage="Planning"
+        )
+
+        database.create_task(
+            project_id,
+            "Design database schema",
+            stage="Design"
+        )
+
+        database.create_task(
+            project_id,
+            "Build authentication system",
+            stage="Implementation"
+        )
+
+        database.create_task(
+            project_id,
+            "Build dashboard",
+            stage="Implementation"
+        )
+
+        database.create_task(
+            project_id,
+            "Write unit tests",
+            stage="Testing"
+        )
+
+        # Retrieve only Implementation tasks.
+        tasks = database.get_tasks(
+            project_id,
+            stage="Implementation"
+        )
+
+        # Verify exactly two tasks were returned.
+        self.assertEqual(len(tasks), 2)
+
+        # Verify every task belongs to the correct stage.
+        self.assertTrue(
+            all(
+                task["stage"] == "Implementation"
+                for task in tasks
+            )
+        )
+
+        # Verify the expected tasks were returned.
+        titles = {task["title"] for task in tasks}
+
+        self.assertEqual(
+            titles,
+            {
+                "Build authentication system",
+                "Build dashboard"
+            }
+        )
+
+    def test_get_tasks_combined_filters(self):
+        project_id = self.create_test_project()
+
+        # Matches all three filters.
+        database.create_task(
+            project_id,
+            "Fix authentication bug",
+            status="blocked",
+            priority="high",
+            stage="Implementation"
+        )
+
+        # Wrong status.
+        database.create_task(
+            project_id,
+            "Build dashboard",
+            status="in_progress",
+            priority="high",
+            stage="Implementation"
+        )
+
+        # Wrong priority.
+        database.create_task(
+            project_id,
+            "Fix button alignment",
+            status="blocked",
+            priority="low",
+            stage="Implementation"
+        )
+
+        # Wrong stage.
+        database.create_task(
+            project_id,
+            "Investigate test failure",
+            status="blocked",
+            priority="high",
+            stage="Testing"
+        )
+
+        # Retrieve tasks matching all three filters.
+        tasks = database.get_tasks(
+            project_id,
+            status="blocked",
+            priority="high",
+            stage="Implementation"
+        )
+
+        # Only one task should match.
+        self.assertEqual(len(tasks), 1)
+
+        self.assertEqual(
+            tasks[0]["title"],
+            "Fix authentication bug"
+        )
+
+        self.assertEqual(tasks[0]["status"], "blocked")
+        self.assertEqual(tasks[0]["priority"], "high")
+        self.assertEqual(
+            tasks[0]["stage"],
+            "Implementation"
+        )
+
+
+
+    def test_get_tasks_rejects_invalid_filters(self):
+        project_id = self.create_test_project()
+
+        # Invalid status.
+        with self.assertRaises(ValueError):
+            database.get_tasks(
+                project_id,
+                status="cancelled"
+            )
+
+        # Invalid priority.
+        with self.assertRaises(ValueError):
+            database.get_tasks(
+                project_id,
+                priority="urgent"
+            )
+
+        # Empty stage.
+        with self.assertRaises(ValueError):
+            database.get_tasks(
+                project_id,
+                stage=""
+            )
+
+        # Whitespace-only stage.
+        with self.assertRaises(ValueError):
+            database.get_tasks(
+                project_id,
+                stage="   "
+            )
+
+        # Invalid stage data type.
+        with self.assertRaises(ValueError):
+            database.get_tasks(
+                project_id,
+                stage=123
+            )
+
+        
+    def test_get_tasks_filter_project_isolation(self):
+        # Create two independent projects.
+        project_a = self.create_test_project()
+        project_b = self.create_test_project()
+
+        # Project A: matching task.
+        database.create_task(
+            project_a,
+            "Fix authentication",
+            status="blocked",
+            priority="high",
+            stage="Implementation"
+        )
+
+        # Project A: nonmatching task.
+        database.create_task(
+            project_a,
+            "Write documentation",
+            status="todo",
+            priority="low",
+            stage="Planning"
+        )
+
+        # Project B: matching task with the same filters.
+        database.create_task(
+            project_b,
+            "Fix payment processing",
+            status="blocked",
+            priority="high",
+            stage="Implementation"
+        )
+
+        # Filter Project A.
+        tasks_a = database.get_tasks(
+            project_a,
+            status="blocked",
+            priority="high",
+            stage="Implementation"
+        )
+
+        # Filter Project B.
+        tasks_b = database.get_tasks(
+            project_b,
+            status="blocked",
+            priority="high",
+            stage="Implementation"
+        )
+
+        # Verify each project returns only its own task.
+        self.assertEqual(len(tasks_a), 1)
+        self.assertEqual(len(tasks_b), 1)
+
+        self.assertEqual(
+            tasks_a[0]["title"],
+            "Fix authentication"
+        )
+
+        self.assertEqual(
+            tasks_b[0]["title"],
+            "Fix payment processing"
+        )
+
+        # Explicitly verify project ownership.
+        self.assertEqual(
+            tasks_a[0]["project_id"],
+            project_a
+        )
+
+        self.assertEqual(
+            tasks_b[0]["project_id"],
+            project_b
+        )
+
+
+
+
 if __name__ == "__main__":
     unittest.main()

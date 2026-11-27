@@ -810,35 +810,65 @@ def create_task(
         connection.close()
 
 
-def get_tasks(project_id):
+
+def get_tasks(
+    project_id,
+    status=None,
+    priority=None,
+    stage=None
+):
+    valid_statuses = {
+        "todo", "in_progress", "blocked", "done"
+    }
+
+    valid_priorities = {
+        "low", "medium", "high"
+    }
+
+    if status is not None and status not in valid_statuses:
+        raise ValueError("Invalid task status filter")
+
+    if priority is not None and priority not in valid_priorities:
+        raise ValueError("Invalid task priority filter")
+
+    if stage is not None:
+        if not isinstance(stage, str) or not stage.strip():
+            raise ValueError("Invalid task stage filter")
+        stage = stage.strip()
+
     connection = get_connection()
 
     try:
-        tasks = connection.execute(
-            """
-            SELECT
-                id,
-                project_id,
-                title,
-                description,
-                status,
-                priority,
-                stage,
-                position,
-                created_at,
-                updated_at,
-                completed_at
+        query = """
+            SELECT *
             FROM tasks
             WHERE project_id = ?
-            ORDER BY position ASC, id ASC
-            """,
-            (project_id,)
-        ).fetchall()
+        """
 
-        return [dict(task) for task in tasks]
+        parameters = [project_id]
+
+        if status is not None:
+            query += " AND status = ?"
+            parameters.append(status)
+
+        if priority is not None:
+            query += " AND priority = ?"
+            parameters.append(priority)
+
+        if stage is not None:
+            query += " AND stage = ?"
+            parameters.append(stage)
+
+        query += " ORDER BY position ASC, id ASC"
+
+        return connection.execute(
+            query,
+            parameters
+        ).fetchall()
 
     finally:
         connection.close()
+
 
 
 def get_task(project_id, task_id):
