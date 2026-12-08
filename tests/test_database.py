@@ -1620,6 +1620,284 @@ class TestDatabase(unittest.TestCase):
 
 
 
+    def test_get_tasks_sorting(self):   
+        project_id = self.create_test_project()
+
+        # 1. Create test tasks.
+        task_data = [
+            ("Zebra task", "low", "done"),
+            ("alpha task", "high", "todo"),
+            ("Charlie task", "medium", "blocked"),
+            ("Bravo task", "high", "in_progress")
+        ]
+
+        task_ids = []
+
+        for title, priority, status in task_data:
+            task_id = database.create_task(
+                project_id,
+                title,
+                priority=priority,
+                status=status
+            )
+
+            task_ids.append(task_id)
+
+        # 2. Assign controlled positions and timestamps.
+        task_metadata = [
+            (3, "2026-12-01 10:00:00", task_ids[0]),
+            (1, "2026-12-03 10:00:00", task_ids[1]),
+            (4, "2026-12-02 10:00:00", task_ids[2]),
+            (2, "2026-12-04 10:00:00", task_ids[3])
+        ]
+
+        connection = database.get_connection()
+
+        try:
+            connection.executemany(
+                """
+                UPDATE tasks
+                SET position = ?,
+                    created_at = ?
+                WHERE id = ?
+                """,
+                task_metadata
+            )
+
+            connection.commit()
+
+        finally:
+            connection.close()
+
+        # 3. Define expected sorting results.
+        test_cases = {
+            "position": [
+                "alpha task",
+                "Bravo task",
+                "Zebra task",
+                "Charlie task"
+            ],
+
+            "priority": [
+                "alpha task",
+                "Bravo task",
+                "Charlie task",
+                "Zebra task"
+            ],
+
+            "newest": [
+                "Bravo task",
+                "alpha task",
+                "Charlie task",
+                "Zebra task"
+            ],
+
+            "oldest": [
+                "Zebra task",
+                "Charlie task",
+                "alpha task",
+                "Bravo task"
+            ],
+
+            "status": [
+                "Charlie task",
+                "Bravo task",
+                "alpha task",
+                "Zebra task"
+            ],
+
+            "title": [
+                "alpha task",
+                "Bravo task",
+                "Charlie task",
+                "Zebra task"
+            ]
+        }
+
+        # 4. Verify every supported sorting option.
+        for sort_by, expected_titles in test_cases.items():
+
+            with self.subTest(sort_by=sort_by):
+
+                tasks = database.get_tasks(
+                    project_id,
+                    sort_by=sort_by
+                )
+
+                actual_titles = [
+                    task["title"] for task in tasks
+                ]
+
+                self.assertEqual(
+                    actual_titles,
+                    expected_titles
+                )
+
+        # 5. Verify default sorting.
+        with self.subTest(case="Default sorting"):
+
+            tasks = database.get_tasks(project_id)
+
+            self.assertEqual(
+                [task["title"] for task in tasks],
+                test_cases["position"]
+            )
+
+        # 6. Verify invalid sorting options.
+        invalid_options = [
+            "invalid",
+            "",
+            None,
+            123,
+            "priority; DROP TABLE tasks; --"
+        ]
+
+        for sort_by in invalid_options:
+
+            with self.subTest(invalid_sort=sort_by):
+
+                with self.assertRaises(ValueError):
+                    database.get_tasks(
+                        project_id,
+                        sort_by=sort_by
+                    )
+
+    def test_get_tasks_filtering_and_sorting(self):
+        project_id = self.create_test_project()
+        other_project_id = self.create_test_project()
+
+        # 1. Create test fixtures.
+        task_data = [
+            ("Write documentation", "blocked", "low", "Implementation"),
+            ("Fix authentication", "blocked", "high", "Implementation"),
+            ("Build dashboard", "in_progress", "high", "Implementation"),
+            ("Investigate errors", "blocked", "medium", "Implementation"),
+            ("Fix test failures", "blocked", "high", "Testing"),
+            ("Design database", "done", "medium", "Design")
+        ]
+
+        for title, status, priority, stage in task_data:
+            database.create_task(
+                project_id,
+                title,
+                status=status,
+                priority=priority,
+                stage=stage
+            )
+
+        # 2. Create a matching task in another project.
+        database.create_task(
+            other_project_id,
+            "External project task",
+            status="blocked",
+            priority="high",
+            stage="Implementation"
+        )
+
+        # 3. Define filtering and sorting scenarios.
+        test_cases = [
+            (
+                "Status filter with priority sorting",
+                {
+                    "status": "blocked",
+                    "sort_by": "priority"
+                },
+                [
+                    "Fix authentication",
+                    "Fix test failures",
+                    "Investigate errors",
+                    "Write documentation"
+                ]
+            ),
+            (
+                "Priority filter with alphabetical sorting",
+                {
+                    "priority": "high",
+                    "sort_by": "title"
+                },
+                [
+                    "Build dashboard",
+                    "Fix authentication",
+                    "Fix test failures"
+                ]
+            ),
+            (
+                "Stage filter with status sorting",
+                {
+                    "stage": "Implementation",
+                    "sort_by": "status"
+                },
+                [
+                    "Write documentation",
+                    "Fix authentication",
+                    "Investigate errors",
+                    "Build dashboard"
+                ]
+            ),
+            (
+                "Combined filters with priority sorting",
+                {
+                    "status": "blocked",
+                    "stage": "Implementation",
+                    "sort_by": "priority"
+                },
+                [
+                    "Fix authentication",
+                    "Investigate errors",
+                    "Write documentation"
+                ]
+            ),
+            (
+                "All filters with sorting",
+                {
+                    "status": "blocked",
+                    "priority": "high",
+                    "stage": "Implementation",
+                    "sort_by": "title"
+                },
+                [
+                    "Fix authentication"
+                ]
+            ),
+            (
+                "No matching tasks",
+                {
+                    "status": "done",
+                    "priority": "high",
+                    "sort_by": "priority"
+                },
+                []
+            )
+        ]
+
+        # 4. Execute each scenario.
+        for name, parameters, expected_titles in test_cases:
+
+            with self.subTest(case=name):
+
+                tasks = database.get_tasks(
+                    project_id,
+                    **parameters
+                )
+
+                actual_titles = [
+                    task["title"] for task in tasks
+                ]
+
+                self.assertEqual(
+                    actual_titles,
+                    expected_titles
+                )
+
+                # Verify project isolation.
+                for task in tasks:
+                    self.assertEqual(
+                        task["project_id"],
+                        project_id
+                    )
+
+
+
 
 if __name__ == "__main__":
     unittest.main()

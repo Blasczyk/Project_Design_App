@@ -811,20 +811,63 @@ def create_task(
 
 
 
+
 def get_tasks(
     project_id,
     status=None,
     priority=None,
-    stage=None
+    stage=None,
+    sort_by="position"
 ):
+    # 1. Supported filter values
     valid_statuses = {
-        "todo", "in_progress", "blocked", "done"
+        "todo",
+        "in_progress",
+        "blocked",
+        "done"
     }
 
     valid_priorities = {
-        "low", "medium", "high"
+        "low",
+        "medium",
+        "high"
     }
 
+    # 2. Supported sorting expressions
+    sort_options = {
+        "position": "position ASC, id ASC",
+
+        "priority": """
+            CASE priority
+                WHEN 'high' THEN 1
+                WHEN 'medium' THEN 2
+                WHEN 'low' THEN 3
+                ELSE 4
+            END ASC,
+            position ASC,
+            id ASC
+        """,
+
+        "newest": "created_at DESC, id DESC",
+
+        "oldest": "created_at ASC, id ASC",
+
+        "status": """
+            CASE status
+                WHEN 'blocked' THEN 1
+                WHEN 'in_progress' THEN 2
+                WHEN 'todo' THEN 3
+                WHEN 'done' THEN 4
+                ELSE 5
+            END ASC,
+            position ASC,
+            id ASC
+        """,
+
+        "title": "title COLLATE NOCASE ASC, id ASC"
+    }
+
+    # 3. Validate filters
     if status is not None and status not in valid_statuses:
         raise ValueError("Invalid task status filter")
 
@@ -834,11 +877,17 @@ def get_tasks(
     if stage is not None:
         if not isinstance(stage, str) or not stage.strip():
             raise ValueError("Invalid task stage filter")
+
         stage = stage.strip()
+
+    # 4. Validate sorting
+    if not isinstance(sort_by, str) or sort_by not in sort_options:
+        raise ValueError("Invalid task sorting option")
 
     connection = get_connection()
 
     try:
+        # 5. Construct base query
         query = """
             SELECT *
             FROM tasks
@@ -847,6 +896,7 @@ def get_tasks(
 
         parameters = [project_id]
 
+        # 6. Apply filters
         if status is not None:
             query += " AND status = ?"
             parameters.append(status)
@@ -859,8 +909,10 @@ def get_tasks(
             query += " AND stage = ?"
             parameters.append(stage)
 
-        query += " ORDER BY position ASC, id ASC"
+        # 7. Apply sorting
+        query += " ORDER BY " + sort_options[sort_by]
 
+        # 8. Execute query
         return connection.execute(
             query,
             parameters
@@ -868,7 +920,6 @@ def get_tasks(
 
     finally:
         connection.close()
-
 
 
 def get_task(project_id, task_id):
@@ -1217,6 +1268,30 @@ def get_project_task_progress(project_id):
         connection.close()
 
 
+
+def normalize_task_positions(connection, project_id):
+    tasks = connection.execute(
+        """
+        SELECT id
+        FROM tasks
+        WHERE project_id = ?
+        ORDER BY position ASC, id ASC
+        """,
+        (project_id,)
+    ).fetchall()
+
+    connection.executemany(
+        """
+        UPDATE tasks
+        SET position = ?
+        WHERE id = ?
+          AND project_id = ?
+        """,
+        [
+            (position, task["id"], project_id)
+            for position, task in enumerate(tasks)
+        ]
+    )
 
 
 

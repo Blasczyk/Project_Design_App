@@ -735,6 +735,8 @@ def execution(project_id):
     priority_filter = request.args.get("priority") or None
     stage_filter = request.args.get("stage") or None
 
+    sort_by = request.args.get("sort") or "position"
+
     # Validate filters before querying the database.
     valid_statuses = {
         "todo", "in_progress", "blocked", "done"
@@ -758,12 +760,26 @@ def execution(project_id):
         if not stage_filter:
             stage_filter = None
 
+
+    valid_sort_options = {
+    "position",
+    "priority",
+    "newest",
+    "oldest",
+    "status",
+    "title"
+    }
+
+    if sort_by not in valid_sort_options:
+        abort(400, description="Invalid task sorting option")
+
     # Retrieve only matching tasks.
     tasks = get_tasks(
         project_id,
         status=status_filter,
         priority=priority_filter,
-        stage=stage_filter
+        stage=stage_filter,
+        sort_by=sort_by
     )
 
 
@@ -785,7 +801,11 @@ def execution(project_id):
         tasks=tasks,
         requirements=requirements,
         linked_requirements=linked_requirements,
-        task_progress = task_progress
+        task_progress = task_progress,
+        status_filter=status_filter,
+        priority_filter=priority_filter,
+        stage_filter=stage_filter,
+        sort_by = sort_by
     )
 
 

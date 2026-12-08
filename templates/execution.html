@@ -24,7 +24,171 @@ Execution - {{ project["title"] }}
         </a>
     </div>
 
-    
+        
+    <!-- Task Filtering Controls -->
+    <form
+        method="GET"
+        action="{{ url_for('execution', project_id=project['id']) }}"
+        class="card card-body mb-3"
+    >
+        <div class="row g-3">
+
+            <!-- Status Filter -->
+            <div class="col-md-4">
+                <label for="filter-status" class="form-label">
+                    Status
+                </label>
+                <select
+                    id="filter-status"
+                    name="status"
+                    class="form-select"
+                >
+                    <option value=""
+                        {% if not status_filter %}selected{% endif %}>
+                        All statuses
+                    </option>
+
+                    <option value="todo"
+                        {% if status_filter == "todo" %}selected{% endif %}>
+                        To Do
+                    </option>
+
+                    <option value="in_progress"
+                        {% if status_filter == "in_progress" %}selected{% endif %}>
+                        In Progress
+                    </option>
+
+                    <option value="blocked"
+                        {% if status_filter == "blocked" %}selected{% endif %}>
+                        Blocked
+                    </option>
+
+                    <option value="done"
+                        {% if status_filter == "done" %}selected{% endif %}>
+                        Done
+                    </option>
+                </select>
+
+            </div>
+
+            <!-- Priority Filter -->
+            <div class="col-md-4">
+                <label for="filter-priority" class="form-label">
+                    Priority
+                </label>
+
+                
+                <select
+                    id="filter-priority"
+                    name="priority"
+                    class="form-select"
+                >
+                    <option value=""
+                        {% if not priority_filter %}selected{% endif %}>
+                        All priorities
+                    </option>
+
+                    <option value="low"
+                        {% if priority_filter == "low" %}selected{% endif %}>
+                        Low
+                    </option>
+
+                    <option value="medium"
+                        {% if priority_filter == "medium" %}selected{% endif %}>
+                        Medium
+                    </option>
+
+                    <option value="high"
+                        {% if priority_filter == "high" %}selected{% endif %}>
+                        High
+                    </option>
+                </select>
+
+            </div>
+
+            <!-- Stage Filter -->
+            <div class="col-md-4">
+                <label for="filter-stage" class="form-label">
+                    Stage
+                </label>                
+                <select
+                    id="filter-stage"
+                    name="stage"
+                    class="form-select"
+                >
+                    <option value=""
+                        {% if not stage_filter %}selected{% endif %}>
+                        All stages
+                    </option>
+
+                    {% for stage in ["Planning", "Design", "Implementation", "Testing"] %}
+
+                        <option value="{{ stage }}"
+                            {% if stage_filter == stage %}selected{% endif %}>
+                            {{ stage }}
+                        </option>
+
+                    {% endfor %}
+                </select>
+
+            </div>
+
+            <!-- Sorting Controls -->
+            <div class="col-md-6 col-lg-3">
+
+                <label for="filter-sort" class="form-label">
+                    Sort by
+                </label>
+
+                <select
+                    id="filter-sort"
+                    name="sort"
+                    class="form-select"
+                >
+
+                    {% set sort_options = [
+                        ("position", "Default position"),
+                        ("priority", "Highest priority"),
+                        ("newest", "Newest first"),
+                        ("oldest", "Oldest first"),
+                        ("status", "Status"),
+                        ("title", "Alphabetical (A-Z)")
+                    ] %}
+
+                    {% for value, label in sort_options %}
+
+                        <option value="{{ value }}"
+                            {% if sort_by == value %}selected{% endif %}>
+                            {{ label }}
+                        </option>
+
+                    {% endfor %}
+
+                </select>
+
+            </div>
+
+
+            <!-- Filter Actions -->
+            <div class="col-12">
+                <button
+                    type="submit"
+                    class="btn btn-primary"
+                >
+                    Apply Filters
+                </button>
+
+                <a
+                    href="{{ url_for('execution', project_id=project['id']) }}"
+                    class="btn btn-outline-secondary"
+                >
+                    Clear Filters
+                </a>
+            </div>
+
+        </div>
+    </form>
+
     <!-- Task Summary -->
     <div class="card mb-4">
         <div class="card-body">

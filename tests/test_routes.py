@@ -1966,6 +1966,874 @@ class TestRoutes(unittest.TestCase):
         )
 
 
+    def test_execution_filters_tasks_by_status(self):
+        project_id = self.create_test_project()
+
+        # Create tasks with different statuses.
+        database.create_task(
+            project_id,
+            "Design database schema",
+            status="done"
+        )
+
+        database.create_task(
+            project_id,
+            "Implement authentication",
+            status="in_progress"
+        )
+
+        database.create_task(
+            project_id,
+            "Resolve connection failure",
+            status="blocked"
+        )
+
+        database.create_task(
+            project_id,
+            "Write documentation",
+            status="todo"
+        )
+
+        # Request only blocked tasks.
+        response = self.client.get(
+            f"/projects/{project_id}/execution?status=blocked"
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+        normalized_html = " ".join(html.split())
+
+        # Verify the matching task appears.
+        self.assertIn("Resolve connection failure", html)
+
+        # Verify nonmatching tasks are excluded.
+        self.assertNotIn("Design database schema", html)
+        self.assertNotIn("Implement authentication", html)
+        self.assertNotIn("Write documentation", html)
+
+        # Verify overall task progress remains unchanged.
+        self.assertIn(
+            "1 of 4 tasks completed",
+            normalized_html
+        )
+
+        self.assertIn('aria-valuenow="25"', html)
+
+
+    def test_execution_filters_tasks_by_stage(self):
+        project_id = self.create_test_project()
+
+        # Create tasks across different project stages.
+        database.create_task(
+            project_id,
+            "Define project requirements",
+            stage="Planning"
+        )
+
+        database.create_task(
+            project_id,
+            "Design database schema",
+            stage="Design"
+        )
+
+        database.create_task(
+            project_id,
+            "Implement authentication",
+            stage="Implementation"
+        )
+
+        database.create_task(
+            project_id,
+            "Build application dashboard",
+            stage="Implementation"
+        )
+
+        database.create_task(
+            project_id,
+            "Verify database integrity",
+            stage="Testing"
+        )
+
+        # Request only Implementation tasks.
+        response = self.client.get(
+            f"/projects/{project_id}/execution?stage=Implementation"
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+        normalized_html = " ".join(html.split())
+
+        # Verify matching tasks appear.
+        self.assertIn("Implement authentication", html)
+        self.assertIn("Build application dashboard", html)
+
+        # Verify nonmatching tasks are excluded.
+        self.assertNotIn("Define project requirements", html)
+        self.assertNotIn("Design database schema", html)
+        self.assertNotIn("Verify database integrity", html)
+
+        # Verify progress still includes all project tasks.
+        self.assertIn(
+            "0 of 5 tasks completed",
+            normalized_html
+        )
+
+
+    def test_execution_combined_task_filters(self):
+        project_id = self.create_test_project()
+
+        # Matches all three filters.
+        database.create_task(
+            project_id,
+            "Fix authentication bug",
+            status="blocked",
+            priority="high",
+            stage="Implementation"
+        )
+
+        # Incorrect status.
+        database.create_task(
+            project_id,
+            "Build dashboard",
+            status="in_progress",
+            priority="high",
+            stage="Implementation"
+        )
+
+        # Incorrect priority.
+        database.create_task(
+            project_id,
+            "Fix button alignment",
+            status="blocked",
+            priority="low",
+            stage="Implementation"
+        )
+
+        # Incorrect stage.
+        database.create_task(
+            project_id,
+            "Investigate test failure",
+            status="blocked",
+            priority="high",
+            stage="Testing"
+        )
+
+        # Request tasks using all three filters.
+        response = self.client.get(
+            f"/projects/{project_id}/execution",
+            query_string={
+                "status": "blocked",
+                "priority": "high",
+                "stage": "Implementation"
+            }
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+        normalized_html = " ".join(html.split())
+
+        # Verify the matching task appears.
+        self.assertIn("Fix authentication bug", html)
+
+        # Verify nonmatching tasks are excluded.
+        self.assertNotIn("Build dashboard", html)
+        self.assertNotIn("Fix button alignment", html)
+        self.assertNotIn("Investigate test failure", html)
+
+        # Verify overall progress remains unfiltered.
+        self.assertIn(
+            "0 of 4 tasks completed",
+            normalized_html
+        )
+
+
+    def test_execution_task_filtering(self):
+        project_id = self.create_test_project()
+        other_project_id = self.create_test_project()
+
+        # 1. Create reusable test data.
+        task_data = [
+            {
+                "title": "Fix authentication bug",
+                "status": "blocked",
+                "priority": "high",
+                "stage": "Implementation"
+            },
+            {
+                "title": "Build dashboard",
+                "status": "in_progress",
+                "priority": "high",
+                "stage": "Implementation"
+            },
+            {
+                "title": "Fix button alignment",
+                "status": "blocked",
+                "priority": "low",
+                "stage": "Implementation"
+            },
+            {
+                "title": "Investigate test failure",
+                "status": "blocked",
+                "priority": "high",
+                "stage": "Testing"
+            },
+            {
+                "title": "Write documentation",
+                "status": "done",
+                "priority": "medium",
+                "stage": "Planning"
+            }
+        ]
+
+        for task in task_data:
+            database.create_task(project_id, **task)
+
+        # Create a matching task in another project.
+        database.create_task(
+            other_project_id,
+            "Other project authentication bug",
+            status="blocked",
+            priority="high",
+            stage="Implementation"
+        )
+
+        all_titles = {
+            task["title"] for task in task_data
+        }
+
+        url = f"/projects/{project_id}/execution"
+
+        # 2. Define valid filtering scenarios.
+        valid_cases = [
+            (
+                "No filters",
+                {},
+                all_titles
+            ),
+            (
+                "Priority filter",
+                {"priority": "high"},
+                {
+                    "Fix authentication bug",
+                    "Build dashboard",
+                    "Investigate test failure"
+                }
+            ),
+            (
+                "Status filter",
+                {"status": "blocked"},
+                {
+                    "Fix authentication bug",
+                    "Fix button alignment",
+                    "Investigate test failure"
+                }
+            ),
+            (
+                "Stage filter",
+                {"stage": "Implementation"},
+                {
+                    "Fix authentication bug",
+                    "Build dashboard",
+                    "Fix button alignment"
+                }
+            ),
+            (
+                "Combined filters",
+                {
+                    "status": "blocked",
+                    "priority": "high",
+                    "stage": "Implementation"
+                },
+                {"Fix authentication bug"}
+            ),
+            (
+                "No matching tasks",
+                {
+                    "status": "done",
+                    "priority": "high"
+                },
+                set()
+            ),
+            (
+                "Unknown stage",
+                {"stage": "Unknown"},
+                set()
+            ),
+            (
+                "Empty filters",
+                {
+                    "status": "",
+                    "priority": "",
+                    "stage": ""
+                },
+                all_titles
+            ),
+            (
+                "Whitespace stage",
+                {"stage": "   "},
+                all_titles
+            )
+        ]
+
+        # 3. Test all valid filtering scenarios.
+        for name, filters, expected_titles in valid_cases:
+
+            with self.subTest(case=name):
+
+                response = self.client.get(
+                    url,
+                    query_string=filters
+                )
+
+                self.assertEqual(response.status_code, 200)
+
+                html = response.get_data(as_text=True)
+                normalized_html = " ".join(html.split())
+
+                # Verify matching tasks are visible.
+                for title in expected_titles:
+                    self.assertIn(title, html)
+
+                # Verify nonmatching tasks are excluded.
+                for title in all_titles - expected_titles:
+                    self.assertNotIn(title, html)
+
+                # Verify cross-project isolation.
+                self.assertNotIn(
+                    "Other project authentication bug",
+                    html
+                )
+
+                # Verify progress remains unfiltered.
+                self.assertIn(
+                    "1 of 5 tasks completed",
+                    normalized_html
+                )
+
+                self.assertIn(
+                    'aria-valuenow="20"',
+                    html
+                )
+
+        # 4. Define invalid filtering scenarios.
+        invalid_cases = [
+            {"status": "cancelled"},
+            {"priority": "urgent"},
+            {"status": "invalid", "priority": "high"},
+            {"status": "done", "priority": "invalid"}
+        ]
+
+        # 5. Verify invalid filters are rejected.
+        for filters in invalid_cases:
+
+            with self.subTest(invalid_filters=filters):
+
+                response = self.client.get(
+                    url,
+                    query_string=filters
+                )
+
+                self.assertEqual(response.status_code, 400)
+
+        # 6. Verify isolation in the opposite direction.
+        with self.subTest(case="Other project isolation"):
+
+            response = self.client.get(
+                f"/projects/{other_project_id}/execution",
+                query_string={
+                    "status": "blocked",
+                    "priority": "high",
+                    "stage": "Implementation"
+                }
+            )
+
+            self.assertEqual(response.status_code, 200)
+
+            html = response.get_data(as_text=True)
+
+            self.assertIn(
+                "Other project authentication bug",
+                html
+            )
+
+            for title in all_titles:
+                self.assertNotIn(title, html)
+
+
+
+    def test_execution_filter_selection_persistence(self):
+        project_id = self.create_test_project()
+        url = f"/projects/{project_id}/execution"
+
+        test_cases = [
+            (
+                "Status selection",
+                {"status": "blocked"},
+                ["blocked", "", ""]
+            ),
+            (
+                "Priority selection",
+                {"priority": "high"},
+                ["", "high", ""]
+            ),
+            (
+                "Stage selection",
+                {"stage": "Implementation"},
+                ["", "", "Implementation"]
+            ),
+            (
+                "Combined selections",
+                {
+                    "status": "blocked",
+                    "priority": "high",
+                    "stage": "Implementation"
+                },
+                ["blocked", "high", "Implementation"]
+            ),
+            (
+                "Clear filters",
+                {},
+                ["", "", ""]
+            )
+        ]
+
+        filter_ids = [
+            "filter-status",
+            "filter-priority",
+            "filter-stage"
+        ]
+
+        for name, filters, expected_values in test_cases:
+
+            with self.subTest(case=name):
+
+                response = self.client.get(
+                    url,
+                    query_string=filters
+                )
+
+                self.assertEqual(response.status_code, 200)
+
+                html = response.get_data(as_text=True)
+                normalized_html = " ".join(html.split())
+
+                for filter_id, expected_value in zip(
+                    filter_ids,
+                    expected_values
+                ):
+                    # Locate the specific dropdown.
+                    start = normalized_html.index(
+                        f'id="{filter_id}"'
+                    )
+
+                    end = normalized_html.index(
+                        "</select>",
+                        start
+                    )
+
+                    dropdown = normalized_html[start:end]
+
+                    # Verify the expected option is selected.
+                    self.assertIn(
+                        f'value="{expected_value}" selected',
+                        dropdown
+                    )
+
+                    # Verify only one option is selected.
+                    self.assertEqual(
+                        dropdown.count(" selected"),
+                        1
+                    )
+
+
+    def test_execution_task_sorting(self):
+        project_id = self.create_test_project()
+        other_project_id = self.create_test_project()
+
+        # 1. Create controlled test fixtures.
+        task_data = [
+            ("Zebra task", "low", "done", "Testing"),
+            ("alpha task", "high", "todo", "Implementation"),
+            ("Charlie task", "medium", "blocked", "Implementation"),
+            ("Bravo task", "high", "in_progress", "Implementation")
+        ]
+
+        task_ids = []
+
+        for title, priority, status, stage in task_data:
+            task_id = database.create_task(
+                project_id,
+                title,
+                priority=priority,
+                status=status,
+                stage=stage
+            )
+
+            task_ids.append(task_id)
+
+        # 2. Assign controlled positions and timestamps.
+        task_metadata = [
+            (3, "2026-12-01 10:00:00", task_ids[0]),
+            (1, "2026-12-03 10:00:00", task_ids[1]),
+            (4, "2026-12-02 10:00:00", task_ids[2]),
+            (2, "2026-12-04 10:00:00", task_ids[3])
+        ]
+
+        connection = database.get_connection()
+
+        try:
+            connection.executemany(
+                """
+                UPDATE tasks
+                SET position = ?,
+                    created_at = ?
+                WHERE id = ?
+                """,
+                task_metadata
+            )
+
+            connection.commit()
+
+        finally:
+            connection.close()
+
+        # 3. Create a task belonging to another project.
+        database.create_task(
+            other_project_id,
+            "External project task",
+            priority="high",
+            status="blocked",
+            stage="Implementation"
+        )
+
+        all_titles = {
+            task[0] for task in task_data
+        }
+
+        url = f"/projects/{project_id}/execution"
+
+        # 4. Define valid sorting scenarios.
+        test_cases = [
+            (
+                "Default sorting",
+                {},
+                ["alpha task", "Bravo task",
+                "Zebra task", "Charlie task"]
+            ),
+            (
+                "Position sorting",
+                {"sort": "position"},
+                ["alpha task", "Bravo task",
+                "Zebra task", "Charlie task"]
+            ),
+            (
+                "Priority sorting",
+                {"sort": "priority"},
+                ["alpha task", "Bravo task",
+                "Charlie task", "Zebra task"]
+            ),
+            (
+                "Newest first",
+                {"sort": "newest"},
+                ["Bravo task", "alpha task",
+                "Charlie task", "Zebra task"]
+            ),
+            (
+                "Oldest first",
+                {"sort": "oldest"},
+                ["Zebra task", "Charlie task",
+                "alpha task", "Bravo task"]
+            ),
+            (
+                "Status sorting",
+                {"sort": "status"},
+                ["Charlie task", "Bravo task",
+                "alpha task", "Zebra task"]
+            ),
+            (
+                "Alphabetical sorting",
+                {"sort": "title"},
+                ["alpha task", "Bravo task",
+                "Charlie task", "Zebra task"]
+            ),
+            (
+                "Empty sorting parameter",
+                {"sort": ""},
+                ["alpha task", "Bravo task",
+                "Zebra task", "Charlie task"]
+            ),
+            (
+                "Stage filter with status sorting",
+                {
+                    "stage": "Implementation",
+                    "sort": "status"
+                },
+                ["Charlie task", "Bravo task", "alpha task"]
+            ),
+            (
+                "Priority filter with newest sorting",
+                {
+                    "priority": "high",
+                    "sort": "newest"
+                },
+                ["Bravo task", "alpha task"]
+            ),
+            (
+                "Combined filters with sorting",
+                {
+                    "priority": "high",
+                    "stage": "Implementation",
+                    "sort": "title"
+                },
+                ["alpha task", "Bravo task"]
+            ),
+            (
+                "No matching tasks",
+                {
+                    "status": "done",
+                    "priority": "high",
+                    "sort": "priority"
+                },
+                []
+            )
+        ]
+
+        # 5. Verify valid scenarios.
+        for name, parameters, expected_titles in test_cases:
+
+            with self.subTest(case=name):
+
+                response = self.client.get(
+                    url,
+                    query_string=parameters
+                )
+
+                self.assertEqual(response.status_code, 200)
+
+                html = response.get_data(as_text=True)
+                normalized_html = " ".join(html.split())
+
+                # Verify expected tasks appear.
+                for title in expected_titles:
+                    self.assertIn(title, html)
+
+                # Verify excluded tasks do not appear.
+                for title in all_titles - set(expected_titles):
+                    self.assertNotIn(title, html)
+
+                # Verify task ordering.
+                actual_titles = sorted(
+                    expected_titles,
+                    key=lambda title: html.index(title)
+                )
+
+                self.assertEqual(
+                    actual_titles,
+                    expected_titles
+                )
+
+                # Verify project isolation.
+                self.assertNotIn(
+                    "External project task",
+                    html
+                )
+
+                # Verify overall task progress is unchanged.
+                self.assertIn(
+                    "1 of 4 tasks completed",
+                    normalized_html
+                )
+
+                self.assertIn(
+                    'aria-valuenow="25"',
+                    html
+                )
+
+        # 6. Define invalid sorting scenarios.
+        invalid_cases = [
+            {"sort": "invalid"},
+            {"sort": "123"},
+            {"sort": "   "},
+            {"sort": "priority; DROP TABLE tasks; --"},
+            {"sort": "invalid", "status": "blocked"},
+            {"sort": "priority", "status": "invalid"},
+            {"sort": "title", "priority": "invalid"}
+        ]
+
+        # 7. Verify invalid parameters are rejected.
+        for parameters in invalid_cases:
+
+            with self.subTest(invalid_parameters=parameters):
+
+                response = self.client.get(
+                    url,
+                    query_string=parameters
+                )
+
+                self.assertEqual(response.status_code, 400)
+
+        # 8. Verify the other project's tasks remain isolated.
+        with self.subTest(case="Reverse project isolation"):
+
+            response = self.client.get(
+                f"/projects/{other_project_id}/execution",
+                query_string={"sort": "priority"}
+            )
+
+            self.assertEqual(response.status_code, 200)
+
+            html = response.get_data(as_text=True)
+
+            self.assertIn("External project task", html)
+
+            for title in all_titles:
+                self.assertNotIn(title, html)
+
+
+
+    def test_execution_sorting_controls(self):
+        project_id = self.create_test_project()
+        url = f"/projects/{project_id}/execution"
+
+        # 1. Define supported sorting options.
+        sort_options = [
+            "position",
+            "priority",
+            "newest",
+            "oldest",
+            "status",
+            "title"
+        ]
+
+        # 2. Define selection persistence scenarios.
+        test_cases = [
+            (
+                "Default sorting",
+                {},
+                "position"
+            ),
+            (
+                "Empty sorting parameter",
+                {"sort": ""},
+                "position"
+            ),
+            (
+                "Sorting with active filters",
+                {
+                    "status": "blocked",
+                    "priority": "high",
+                    "stage": "Implementation",
+                    "sort": "newest"
+                },
+                "newest"
+            )
+        ]
+
+        # Add a scenario for every sorting option.
+        for sort_option in sort_options:
+
+            test_cases.append(
+                (
+                    f"Sort by {sort_option}",
+                    {"sort": sort_option},
+                    sort_option
+                )
+            )
+
+        # 3. Verify sorting controls and persistence.
+        for name, parameters, expected_sort in test_cases:
+
+            with self.subTest(case=name):
+
+                response = self.client.get(
+                    url,
+                    query_string=parameters
+                )
+
+                self.assertEqual(response.status_code, 200)
+
+                html = response.get_data(as_text=True)
+                normalized_html = " ".join(html.split())
+
+                # Locate the sorting dropdown.
+                self.assertIn(
+                    'id="filter-sort"',
+                    normalized_html
+                )
+
+                start = normalized_html.index(
+                    'id="filter-sort"'
+                )
+
+                end = normalized_html.index(
+                    "</select>",
+                    start
+                )
+
+                dropdown = normalized_html[start:end]
+
+                # Verify the correct query parameter name.
+                self.assertIn(
+                    'name="sort"',
+                    dropdown
+                )
+
+                # Verify every sorting option is available.
+                for option in sort_options:
+
+                    self.assertIn(
+                        f'value="{option}"',
+                        dropdown
+                    )
+
+                # Verify the active sorting option.
+                self.assertIn(
+                    f'value="{expected_sort}" selected',
+                    dropdown
+                )
+
+                # Verify only one option is selected.
+                self.assertEqual(
+                    dropdown.count(" selected"),
+                    1
+                )
+
+                # Verify existing filters remain selected.
+                filter_values = {
+                    "filter-status": parameters.get("status", ""),
+                    "filter-priority": parameters.get("priority", ""),
+                    "filter-stage": parameters.get("stage", "")
+                }
+
+                for filter_id, expected_value in filter_values.items():
+
+                    filter_start = normalized_html.index(
+                        f'id="{filter_id}"'
+                    )
+
+                    filter_end = normalized_html.index(
+                        "</select>",
+                        filter_start
+                    )
+
+                    filter_dropdown = normalized_html[
+                        filter_start:filter_end
+                    ]
+
+                    self.assertIn(
+                        f'value="{expected_value}" selected',
+                        filter_dropdown
+                    )
+
+                    self.assertEqual(
+                        filter_dropdown.count(" selected"),
+                        1
+                    )
+
+
 
 if __name__ == "__main__":
     unittest.main()
